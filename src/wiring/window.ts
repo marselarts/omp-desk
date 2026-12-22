@@ -52,6 +52,7 @@ import { startChatRuntimeWarmup } from "../host/chat-runtime-warmup";
 import { SESSION_INDEX_STORAGE_KEY, mergeSessionIndexRecords, SessionIndex } from "../host/session-index";
 import { isManagedHost } from "../host/session-model";
 import { readSessionFileHeader } from "../host/session-files";
+import { nativeDraftTitles } from "../host/native-titles";
 import { LocalLauncher } from "../runtime/local-launcher";
 import type { LauncherWindow } from "../runtime/local-launcher";
 import { LocalHostControl, controlDirectoryOf, describeControlError, recordedControlOwner } from "../runtime/local-control";
@@ -1393,6 +1394,27 @@ export function createWindow(deps: WindowDeps) {
     // The registry starts after the first snapshot exists, so the first record already says what
     // this window has open. From here the other windows' records, its own lease, and the session
     // folders of every live window's folders are kept current by watch, heartbeat and focus.
+    let readingTitles = false;
+    async function refreshNativeTitles(): Promise<void> {
+      if (readingTitles) return;
+      readingTitles = true;
+      try {
+        const rows = index.list();
+        for (const [tabId, title] of await nativeDraftTitles(rows)) {
+          const current = index.get(tabId);
+          if (!current?.host || current.sessionFile || current.deskTitle || current.title ||
+              current.host.startedAt !== rows.find(row => row.tabId === tabId)?.host?.startedAt) continue;
+          await index.recordConversationState(tabId, { title });
+          await applyChatTabAppearance(context, index, tabId);
+          refreshLauncher();
+        }
+      } catch (error) {
+        log.warn(`Terminal title lookup failed: ${messageOf(error)}`);
+      } finally {
+        readingTitles = false;
+      }
+    }
+    void refreshNativeTitles();
     windowsRegistry.start({
       onChange: s.routing.registryChanged,
       // Before each renewal, so a fresh `updatedAt` means the record says what the tab set holds now. The first heartbeat is also
@@ -1403,6 +1425,7 @@ export function createWindow(deps: WindowDeps) {
       },
       onHeartbeat: () => {
         s.routing.heartbeat();
+        void refreshNativeTitles();
         // The passive bindings of editors that closed here and that no live window holds are dropped from the catalog.
         void s.editorSlotPruner?.run().then(
           report => { if (report.dropped.length > 0) log.info(`editor slots: dropped ${report.dropped.length} passive binding(s) of closed editors`); },
@@ -5428,7 +5451,7 @@ export function createWindow(deps: WindowDeps) {
         // panel replaced or moved while the file was read must never receive the
         // previous subject's name.
         if (state.panel !== panel || state.tabId !== conversation) continue;
-        const title = sessionHeadline(entry, header);
+        const title = sessionHeadline(index.get(conversation) ?? entry, header);
         if (panel.title !== title) panel.title = title;
         s.detailTabs.renameConversation(conversation, title);
       }
@@ -7039,12 +7062,12 @@ export function createWindow(deps: WindowDeps) {
    * in the wrong one). A title is typed text the user may have to switch layouts or look elsewhere to compose, so only Enter
    * and Escape end it, as for the other prompts of this extension that take typed text.
    */
-  async function promptSessionTitle(entry: SessionIndexEntry): Promise<string | undefined> {
+  async function promptSessionTitle(entry: SessionIndexEntry, local = false): Promise<string | undefined> {
     windowState().pending.step(entry.tabId, "confirm", "rename");
     const proposed = await vscode.window.showInputBox({
       title: `Rename ${path.basename(entry.cwd)}`,
-      prompt: "The name OMP stores for this session, shown in its own TUI and in OMP's history.",
-      value: entry.title ?? "",
+      prompt: local ? "Name in OMP Desk only. OMP's history will not change." : "The name OMP stores for this session, shown in its own TUI and in OMP's history.",
+      value: entry.deskTitle ?? entry.title ?? "",
       ignoreFocusOut: true,
       validateInput: value => {
         const trimmed = value.trim();
@@ -7087,7 +7110,7 @@ export function createWindow(deps: WindowDeps) {
           showWarning("This session is running in another editor. Rename it there.");
           return;
         }
-        await index.recordConversationState(tabId, { title: proposed.trim() });
+        await index.recordConversationState(tabId, { title: proposed.trim(), deskTitle: proposed.trim() });
         void applyChatTabAppearance(context, index, tabId);
       });
       refreshLauncher();
@@ -7100,7 +7123,7 @@ export function createWindow(deps: WindowDeps) {
     const proposed = await promptSessionTitle(entry);
     if (proposed === undefined) return;
     const title = proposed.trim();
-    if (title === (entry.title ?? "")) return;
+    if (!entry.deskTitle && title === (entry.title ?? "")) return;
 
     let helper: StagedRuntimeAsset;
     try {
@@ -7169,7 +7192,7 @@ export function createWindow(deps: WindowDeps) {
         return;
       }
       // The file now holds the requested title, so the row shows what OMP will show.
-      await index.recordConversationState(tabId, { title: outcome.title ?? title });
+      await index.recordConversationState(tabId, { title: outcome.title ?? title, deskTitle: null });
       refreshLauncher();
       // A tab showing this conversation is a second copy of the row and is renamed
       // with it, rather than keeping the name the session had before.
@@ -7213,29 +7236,38 @@ export function createWindow(deps: WindowDeps) {
     const native = hostOf(nativeState);
     if (nativeState !== undefined && native?.kind === "terminal") {
       const control = controlOf(nativeState);
-      if (fencedOf(nativeState) || passiveReasonOf(tabId) !== null || control === null) {
-        showWarning("Rename is unavailable while this editor is read-only, stopping, or disconnected. Reopen its running editor and try again.");
-        return;
-      }
+      const renameLocally = async (name?: string) => {
+        const proposed = name ?? await promptSessionTitle(entry, true);
+        if (!proposed || !index.get(tabId)) return;
+        await index.recordConversationState(tabId, { deskTitle: proposed.trim() });
+        await applyChatTabAppearance(context, index, tabId);
+        refreshLauncher();
+        showInfo("Saved the display name in OMP Desk.");
+      };
+      if (fencedOf(nativeState) || passiveReasonOf(tabId) !== null || control === null) return renameLocally();
       const client = control.client;
+      let proposed: string | undefined;
       try {
         const snapshot = await client.snapshot();
         const facts = await client.nativeState();
-        if (!facts.available) { showWarning(facts.unavailableReason ?? "Native Rename is unsupported."); return; }
+        if (!facts.available) return renameLocally();
         const captured = { epoch: snapshot.host.epoch, sessionFile: facts.sessionFile, sessionId: facts.sessionId };
-        const proposed = await promptSessionTitle(entry);
+        proposed = await promptSessionTitle(entry);
         if (proposed === undefined) return;
+        const title = proposed.trim();
         await index.lifecycle.run(tabId, async () => {
-          if (hostOf(nativeState) !== native || nativeState.tabId !== tabId || fencedOf(nativeState) || controlOf(nativeState)?.client !== client || passiveReasonOf(tabId) !== null) return;
-          const result = await client.nativeRename(captured, proposed.trim());
-          if (result !== "renamed") { showWarning(`Native Rename was refused (${result}).`); return; }
+          if (hostOf(nativeState) !== native || nativeState.tabId !== tabId || fencedOf(nativeState) || controlOf(nativeState)?.client !== client || passiveReasonOf(tabId) !== null) return renameLocally(title);
+          const result = await client.nativeRename(captured, title);
+          if (result !== "renamed") return renameLocally(proposed);
           const readback = await client.nativeState();
-          if (readback.sessionId === captured.sessionId && readback.sessionFile === captured.sessionFile) await index.recordConversationState(tabId, { title: readback.name });
+          if (readback.sessionId === captured.sessionId && readback.sessionFile === captured.sessionFile) await index.recordConversationState(tabId, { title: readback.name, deskTitle: null });
           void applyChatTabAppearance(context, index, tabId);
           pushSessionView(index, nativeState);
         });
       } catch (error) {
+        if (proposed === undefined) return renameLocally();
         showWarning(`Native Rename's outcome is unconfirmed (${messageOf(error)}); it was not retried.`);
+        await renameLocally(proposed);
       }
       refreshLauncher();
       return;
@@ -7265,10 +7297,10 @@ export function createWindow(deps: WindowDeps) {
     const proposed = await promptSessionTitle(entry);
     if (proposed === undefined) return;
     const title = proposed.trim();
-    if (title === (entry.title ?? "")) return;
+    if (!entry.deskTitle && title === (entry.title ?? "")) return;
     const outcome = await conversations.setSessionName(tabId, live.incarnation, title);
     if (outcome.status === "accepted") {
-      await index.recordConversationState(tabId, { title });
+      await index.recordConversationState(tabId, { title, deskTitle: null });
       // The running session's own name changed, so every editor showing it says so.
       void applyChatTabAppearance(context, index, tabId);
       showInfo(`Renamed the session to "${title}".`);

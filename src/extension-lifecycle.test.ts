@@ -2570,7 +2570,7 @@ describe("same-editor Chat and native Terminal actions", () => {
 		harness.reset(index, chat);
 		let launches = 0;
 		let successor: ReturnType<typeof terminalRuntime> | null = null;
-		const panels = { visible: true, reveals: 0, disposed: false, messages: [] as unknown[], reveal() { this.reveals++; }, dispose() { this.disposed = true; },
+		const panels = { title: "", visible: true, reveals: 0, disposed: false, messages: [] as unknown[], reveal() { this.reveals++; }, dispose() { this.disposed = true; },
 			viewType: "omp.session", webview: { html: "", cspSource: "vscode-webview://test", asWebviewUri: (uri: unknown) => uri,
 				postMessage: async (message: unknown) => { panels.messages.push(message); return true; } } };
 		let endpoint: BridgeEditorEndpoint | null = null;
@@ -4556,6 +4556,16 @@ describe("same-editor Chat and native Terminal actions", () => {
 			assert.equal(f.state.mode, "terminal");
 			await harness.openSessionInMode(f.saved.context, f.index, f.row.tabId, "chat");
 			assert.equal(f.launches(), 0, "an explicit retry cannot overlap the possibly stopping root");
+		} finally { f.chat.dispose(); await f.index.closeSession(f.row.tabId, { confirmedStopped: true }); }
+	});
+
+	it("native Rename without control updates the Desk tab without restarting OMP", async () => {
+		const f = await fixture(false, "terminal");
+		try {
+			await harness.renameSession(f.saved.context, f.index, f.row.tabId);
+			assert.equal(f.index.get(f.row.tabId)?.deskTitle, "Recovered draft title");
+			assert.equal(f.panels.title, "Recovered draft title");
+			assert.equal(f.launches(), 0);
 		} finally { f.chat.dispose(); await f.index.closeSession(f.row.tabId, { confirmedStopped: true }); }
 	});
 

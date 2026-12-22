@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,6 +19,7 @@ import { readSessionFileHeader } from "./session-files";
 export interface NativeHostRuntime extends Omit<RpcHostRuntime, "kind" | "handle"> {
 	readonly kind: "terminal";
 	readonly handle: PtyHandle;
+	readonly launchSessionId?: string | null;
 	/** Readback may change during autonomous native /resume, /new or rollback. */
 	observed: ControlNativeState | null;
 	/** An accepted native shutdown cannot be withdrawn. */
@@ -79,8 +81,11 @@ export async function launchNativeHost(request: RpcLaunchRequest, client: PtyBro
 		if (request.control !== null) await fs.mkdir(request.control.directory, { recursive: true });
 		const controlPlan = await planControlLaunch(binary, request.control);
 		const spec = nativeOmpLaunchSpec({ ...request, ...chosen, binary, runtime: controlPlan.runtime });
+		// A standalone OMP cannot report its new session file over host control.
+		const launchSessionId = !controlPlan.delivered && request.sessionFile === null ? randomUUID() : null;
+		const args = launchSessionId ? [...spec.args, "--session-id", launchSessionId] : spec.args;
 		possiblyStarted = true;
-		const launched = await client.launch({ ...spec, slot: request.slot, kind: "managed-omp", title: `OMP: ${path.basename(chosen.cwd)}` });
+		const launched = await client.launch({ ...spec, args, slot: request.slot, kind: "managed-omp", title: `OMP: ${path.basename(chosen.cwd)}` });
 		if (launched.handle === null) return { state: launched.state === "not-started" ? "not-started" : "unconfirmed", reason: launched.reason, runtime: null };
 		const handle = launched.handle;
 		const identityDeadline = Date.now() + 5_000;
@@ -95,7 +100,7 @@ export async function launchNativeHost(request: RpcLaunchRequest, client: PtyBro
 		}
 		return {
 			state: "running", reason: `Native OMP launched from ${binary.origin} under the PTY broker${controlPlan.log === null ? "" : `; ${controlPlan.log}`}.`,
-			runtime: { kind: "terminal", handle, identity, cwd: chosen.cwd, sessionFile: request.sessionFile, control: controlPlan.delivered ? request.control : null, binary, notice: [chosen.notice, controlPlan.notice].filter(part => part !== null).join(" ") || null, pid: identity.childPid, resolutionMs, observed: null, stopping: false, observedSurvivors: [] },
+			runtime: { kind: "terminal", launchSessionId, handle, identity, cwd: chosen.cwd, sessionFile: request.sessionFile, control: controlPlan.delivered ? request.control : null, binary, notice: [chosen.notice, controlPlan.notice].filter(part => part !== null).join(" ") || null, pid: identity.childPid, resolutionMs, observed: null, stopping: false, observedSurvivors: [] },
 		};
 	} catch (error) {
 		return { state: possiblyStarted ? "unconfirmed" : "not-started", reason: error instanceof Error ? error.message : String(error), runtime: null };

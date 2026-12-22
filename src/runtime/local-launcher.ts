@@ -487,8 +487,8 @@ export class LocalLauncher implements OmpHostLauncher {
 		timeline?.lap(request.tabId, "run intent");
 		// Without host control nothing verifies it, so the run ends here (a Chat's is reported once it is live) and cannot be taken by a later launch of the tab.
 		if (runtime.control === null) timeline?.finishWithoutControl(request.tabId);
-		const sessionId = runtime.kind === "chat" && request.sessionFile !== null
-			? (await readSessionFileHeader(request.sessionFile))?.sessionId ?? request.sessionId : request.sessionId;
+		const sessionId = runtime.kind === "terminal" ? runtime.launchSessionId ?? request.sessionId
+			: request.sessionFile === null ? request.sessionId : (await readSessionFileHeader(request.sessionFile))?.sessionId ?? request.sessionId;
 		return { state: "running", host: hostHandle(runtime, sessionId), timings };
 	}
 

@@ -372,6 +372,7 @@ describe("session naming priority", () => {
 		const unnamed = entry({ tabId: "tab:prompt", cwd: ALPHA, title: null });
 		const header = { sessionId: "s", cwd: ALPHA, title: null, promptTitle: "Fix the login layout" };
 		assert.equal(sessionTree.sessionHeadline(unnamed, header), header.promptTitle);
+		assert.equal(sessionTree.sessionHeadline({ ...unnamed, deskTitle: "Мой проект" }, { ...header, title: "Generated" }), "Мой проект");
 		assert.equal(sessionTree.sessionHeadline({ ...unnamed, title: "My chosen name" }, header), "My chosen name");
 		assert.equal(sessionTree.sessionHeadline({ ...unnamed, title: "My chosen name" }, { ...header, title: "OMP name" }), "OMP name");
 	});

@@ -481,6 +481,15 @@ const DEAD_WINDOW: ClaimHolder = createClaimHolder(4194303);
 // ── Indexing and restart recovery ───────────────────────────────────────────
 
 describe("session index", () => {
+	it("keeps a Desk rename across native updates and restart", async () => {
+		const { claimDir, cwd } = await tempWorkspace();
+		const store = new TestStore();
+		const index = indexFor(store, claimDir);
+		const draft = await index.createDraft({ cwd });
+		await index.recordConversationState(draft.tabId, { deskTitle: "Мой проект" });
+		await index.recordConversationState(draft.tabId, { title: "Generated" });
+		assert.equal(indexFor(store, claimDir).get(draft.tabId)?.deskTitle, "Мой проект");
+	});
 	it("recovers a promoted draft by exact path after a window restart", async () => {
 		const { claimDir, sessionDir, cwd } = await tempWorkspace();
 		const store = new TestStore();

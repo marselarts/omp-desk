@@ -162,6 +162,7 @@ interface MutableEntry {
 	detail: string | null;
 	runIntent: RunIntent;
 	title: string | null;
+	deskTitle?: string | null;
 	lastCompletedReplyId: string | null;
 	lastSeenReplyId: string | null;
 	/** Window URI of the window that last became this row's driver, `null` for none (ADR-0080, amendment of 2026-10-21). */
@@ -3119,6 +3120,7 @@ export class SessionIndex {
 		tabId: string,
 		update: {
 			readonly title?: string | null;
+			readonly deskTitle?: string | null;
 			readonly lastCompletedReplyId?: string | null;
 			readonly lastSeenReplyId?: string | null;
 		},
@@ -3126,6 +3128,7 @@ export class SessionIndex {
 		const entry = this.#entries.get(tabId);
 		if (entry === undefined) throw new SessionIndexError("unknown-tab", `No indexed tab ${tabId}.`);
 		if (update.title !== undefined) entry.title = update.title;
+		if (update.deskTitle !== undefined) entry.deskTitle = update.deskTitle;
 		if (update.lastCompletedReplyId !== undefined) entry.lastCompletedReplyId = update.lastCompletedReplyId;
 		if (update.lastSeenReplyId !== undefined) entry.lastSeenReplyId = update.lastSeenReplyId;
 		await this.#persist();
@@ -4145,6 +4148,7 @@ function cloneSharedEntry(entry: SharedEntry): SharedEntry {
 		// never asked for. It is persisted in that resolved form from then on.
 		runIntent: resolveRunIntent(entry),
 		title: entry.title ?? null,
+		...(typeof entry.deskTitle === "string" && entry.deskTitle ? { deskTitle: entry.deskTitle } : {}),
 		lastCompletedReplyId: entry.lastCompletedReplyId ?? null,
 		lastSeenReplyId: typeof entry.lastSeenReplyId === "string" && entry.lastSeenReplyId.length > 0 ? entry.lastSeenReplyId : null,
 		home: typeof entry.home === "string" && entry.home.length > 0 ? entry.home : null,
@@ -4509,7 +4513,10 @@ export function mergeSessionIndexRecords(input: {
 			if (theirs !== null) entries.push(stickyImportConflict(withLaterReplyMarkers(theirs, mine, before), mine));
 			continue;
 		}
-		const merged = theirs === null ? mine : withLaterReplyMarkers(mine, theirs, before);
+		let merged = theirs === null ? mine : withLaterReplyMarkers(mine, theirs, before);
+		if (theirs && before && before.deskTitle === mine.deskTitle && theirs.deskTitle !== mine.deskTitle) {
+			merged = { ...merged, deskTitle: theirs.deskTitle ?? null };
+		}
 		// Both windows changed the row: the run state (intent, host, release) follows the field-conditional rule, not "mine whole".
 		const settled = theirs !== null && before !== null && !sameRecord(before, theirs) ? settleIdentity(settleRunState(merged, mine, theirs, before), mine, theirs, before) : merged;
 		// Both windows wrote the same value: nothing was overwritten, so nothing is reported (as `mergeKeyedArray` does).

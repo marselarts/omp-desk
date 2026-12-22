@@ -233,6 +233,8 @@ export interface SessionIndexEntry {
 	 * and falls back to this, then to the stable per-conversation ordinal label.
 	 */
 	readonly title: string | null;
+	/** A local label chosen when OMP could not accept a rename. */
+	readonly deskTitle?: string | null;
 	/**
 	 * Stable identity of the last completed assistant reply, or `null`.
 	 *

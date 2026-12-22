@@ -106,6 +106,12 @@ describe("session file header", () => {
 		assert.equal(long?.length, 60);
 	});
 
+	it("skips empty and injected messages before the user's task", () => {
+		const extra = ["", "<system-reminder>date</system-reminder>", "<EXTREMELY_IMPORTANT>bootstrap</EXTREMELY_IMPORTANT>\nПочини меню"]
+			.map(content => JSON.stringify({ type: "message", message: { role: "user", content } }));
+		assert.equal(parseSessionFileHeader(body({ extra }))?.promptTitle, "Почини меню");
+	});
+
 	it("finds the first prompt even beyond the bounded header prefix", async () => {
 		const root = await mkdtemp(path.join(tmpdir(), "omp-prompt-title-"));
 		try {

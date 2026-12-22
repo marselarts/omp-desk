@@ -401,6 +401,8 @@ export function untitledSessionHeadline(ordinal: number): string {
  * extension observed, or the stable ordinal label.
  */
 export function sessionHeadline(entry: SessionIndexEntry, header: SessionFileHeader | null): string {
+	const local = displaySessionTitle(entry.deskTitle ?? "");
+	if (local) return local;
 	const stored = displaySessionTitle(header?.title ?? "");
 	if (stored.length > 0) return stored;
 	const cached = displaySessionTitle(entry.title ?? "");

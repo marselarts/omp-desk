@@ -196,7 +196,9 @@ function firstPromptTitle(entry: unknown): string | undefined {
 			? content.filter((part: unknown): part is { type: "text"; text: string } => typeof part === "object" && part !== null && "type" in part && part.type === "text" && "text" in part && typeof part.text === "string").map(part => part.text).join(" ")
 			: "";
 	}
-	const title = text.replace(/\s+/g, " ").trim();
+	const title = text.replace(/^\s*(?:<(system-reminder|EXTREMELY_IMPORTANT)>[\s\S]*?<\/\1>\s*)+/, "")
+		.replace(/\s+/g, " ").trim();
+	if (!title) return undefined;
 	return title.length > 60 ? `${title.slice(0, 59).trimEnd()}…` : title;
 }
 
