@@ -1897,6 +1897,7 @@
     "readme:screenshots": "playwright test -c test/e2e/playwright.readme.config.ts",
     "vsix": "vsce package --no-dependencies --out out",
     "vsix:x64": "node scripts/package-vsix.mjs win32-x64",
+    "vsix:fork": "node scripts/package-fork.mjs",
     "vsix:arm64": "node scripts/package-vsix.mjs win32-arm64",
     "vsix:all": "npm run vsix:x64 && npm run vsix:arm64"
   },
